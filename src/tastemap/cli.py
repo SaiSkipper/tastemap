@@ -9,8 +9,10 @@ from pathlib import Path
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn
+from rich.style import Style
 from rich.table import Table
 from rich.text import Text
 
@@ -50,13 +52,13 @@ def main(
         try:
             pl = read_playlist(playlist)
         except PlaylistError as exc:
-            console.print(f"[bold red]✗[/] {exc}")
+            console.print(f"[bold red]✗[/] {escape(str(exc))}")
             raise typer.Exit(1) from None
 
     profile = build_profile(pl.tracks)
     console.print()
     console.print(Panel.fit(
-        f"[bold]{pl.name}[/]\n[dim]{pl.source} · {profile.track_count} songs · {profile.artist_count} artists[/]",
+        f"[bold]{escape(pl.name)}[/]\n[dim]{pl.source} · {profile.track_count} songs · {profile.artist_count} artists[/]",
         border_style=ACCENT, title="[bold]TasteMap[/]", title_align="left",
     ))
     _print_profile(profile)
@@ -81,7 +83,7 @@ def main(
         console.print(f"\n[bold]▶ Play them all:[/] [link={link}]{link}[/link]")
     if export:
         _export(picks, export)
-        console.print(f"[green]✓[/] Saved {len(picks)} songs to [bold]{export}[/]")
+        console.print(f"[green]✓[/] Saved {len(picks)} songs to [bold]{escape(str(export))}[/]")
 
 
 def _print_profile(profile: TasteProfile) -> None:
@@ -92,7 +94,7 @@ def _print_profile(profile: TasteProfile) -> None:
     top = profile.top_artists[0][1]
     for artist, n in profile.top_artists[:8]:
         bar = "█" * max(1, round(n / top * width))
-        console.print(f"  {artist[:24]:<24} [{ACCENT}]{bar}[/] [dim]{n}[/]")
+        console.print(f"  {escape(f'{artist[:24]:<24}')} [{ACCENT}]{bar}[/] [dim]{n}[/]")
     variety = profile.variety
     label = "a bit of everything" if variety > 0.7 else "a few favourite artists" if variety < 0.35 else "balanced"
     extra = f" · average song {profile.average_duration // 60}:{profile.average_duration % 60:02d}" \
@@ -110,9 +112,11 @@ def _print_picks(picks: list[Recommendation]) -> None:
     table.add_column("Match", justify="right", width=7)
     top = picks[0].score
     for i, pick in enumerate(picks, 1):
-        song = Text(pick.track.title, style=f"link {pick.track.url}" if pick.track.url else "")
-        because = ", ".join(_short(title) for title in pick.because[:2])
-        table.add_row(str(i), song, pick.track.artist, because, f"{pick.score / top:.0%}")
+        # Titles and names come from the internet: wrap them in Text so Rich never reads
+        # them as markup (a title like "[link=https://evil]Song[/link]" stays plain text).
+        song = Text(pick.track.title, style=Style(link=pick.track.url) if pick.track.url else "")
+        because = Text(", ".join(_short(title) for title in pick.because[:2]))
+        table.add_row(str(i), song, Text(pick.track.artist), because, f"{pick.score / top:.0%}")
     console.print(table)
 
 
@@ -120,6 +124,14 @@ def _short(title: str, limit: int = 26) -> str:
     """'Flower In A Hurricane (feat. ...) [From ...]' -> 'Flower In A Hurricane'."""
     title = re.sub(r"\s*[\(\[].*?[\)\]]", "", title).strip() or title
     return title if len(title) <= limit else title[: limit - 1].rstrip() + "…"
+
+
+def csv_safe(value: object) -> object:
+    """Stop CSV formula injection: a cell starting with = + - @ (or tab/CR) would run as a
+    formula in Excel or Google Sheets, so prefix it with a quote to keep it plain text."""
+    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + value
+    return value
 
 
 def _export(picks: list[Recommendation], path: Path) -> None:
@@ -131,7 +143,7 @@ def _export(picks: list[Recommendation], path: Path) -> None:
     with path.open("w", newline="", encoding="utf-8-sig") as f:  # utf-8-sig so Excel shows Arabic correctly
         writer = csv.DictWriter(f, fieldnames=list(rows[0]))
         writer.writeheader()
-        writer.writerows(rows)
+        writer.writerows({k: csv_safe(v) for k, v in row.items()} for row in rows)
 
 
 if __name__ == "__main__":

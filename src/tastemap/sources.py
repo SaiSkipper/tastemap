@@ -31,12 +31,21 @@ def read_playlist(
     fetch_html: FetchHtml | None = None,
 ) -> Playlist:
     url = url.strip()
-    host = (urlparse(url if "://" in url else "https://" + url).hostname or "").lower()
-    if host.endswith("spotify.com"):
-        return _read_spotify(url, fetch_html or _http_get)
-    if host.endswith("youtube.com") or host == "youtu.be":
-        return _read_youtube(url, fetch_youtube or _yt_dlp_flat)
+    if "://" not in url:
+        url = "https://" + url
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    # Exact host match: "evilyoutube.com" or "youtube.com.evil.net" must not count as YouTube,
+    # and only http(s) links are ever handed to yt-dlp.
+    if parsed.scheme in ("http", "https"):
+        if host == "open.spotify.com":
+            return _read_spotify(url, fetch_html or _http_get)
+        if host in YOUTUBE_HOSTS:
+            return _read_youtube(url, fetch_youtube or _yt_dlp_flat)
     raise PlaylistError("Use a YouTube, YouTube Music or Spotify playlist link.")
+
+
+YOUTUBE_HOSTS = frozenset({"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"})
 
 
 # ---------------------------------------------------------------- YouTube
@@ -104,9 +113,16 @@ def _read_spotify(url: str, fetch: FetchHtml) -> Playlist:
 def _http_get(url: str) -> str:
     import requests
 
-    response = requests.get(url, headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "en"}, timeout=20)
-    response.raise_for_status()
-    return response.text
+    max_bytes = 10 * 1024 * 1024  # a playlist page is ~100 KB; refuse anything absurdly large
+    with requests.get(url, headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "en"},
+                      timeout=20, stream=True) as response:
+        response.raise_for_status()
+        body = b""
+        for chunk in response.iter_content(64 * 1024):
+            body += chunk
+            if len(body) > max_bytes:
+                raise PlaylistError("Spotify sent an unexpectedly large page.")
+        return body.decode(response.encoding or "utf-8", errors="replace")
 
 
 def playlist_id(url: str) -> str | None:

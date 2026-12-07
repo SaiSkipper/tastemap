@@ -77,9 +77,24 @@ def test_spotify_playlist_is_parsed_from_embed():
     assert pl.tracks[1].artists == ("A", "B")
 
 
-def test_unknown_site():
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.com/list",
+        "https://evilyoutube.com/playlist?list=PL1",  # look-alike domains
+        "https://youtube.com.evil.net/playlist?list=PL1",
+        "https://youtube.com@evil.net/playlist?list=PL1",  # user-info trick
+        "https://notspotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M",
+        "file:///C:/secret.txt?list=1",
+        "ftp://youtube.com/playlist?list=PL1",
+    ],
+)
+def test_untrusted_links_are_refused_before_any_network_call(url):
+    def boom(_url):
+        raise AssertionError("must not fetch")
+
     with pytest.raises(PlaylistError):
-        read_playlist("https://example.com/list")
+        read_playlist(url, fetch_youtube=boom, fetch_html=boom)
 
 
 # ------------------------------------------------------------------ recommender
@@ -147,6 +162,41 @@ def test_empty_playlist():
 def test_play_all_url():
     picks = recommend(PLAYLIST, FakeSimilar({"A1": [t("N", "Z", "n1"), t("M", "Y", "m1")]}), seeds=1)
     assert play_all_url(picks) == "https://www.youtube.com/watch_videos?video_ids=n1,m1"
+
+
+# ------------------------------------------------------------------ output safety
+def test_csv_export_neutralises_formulas(tmp_path):
+    from tastemap.cli import _export, csv_safe
+    from tastemap.models import Recommendation
+
+    assert csv_safe("=HYPERLINK(\"http://evil\")") == "'=HYPERLINK(\"http://evil\")"
+    assert csv_safe("+1") == "'+1" and csv_safe("@SUM(A1)") == "'@SUM(A1)" and csv_safe("Normal") == "Normal"
+    assert csv_safe(1.5) == 1.5
+
+    picks = [Recommendation(Track("=cmd|' /C calc'!A0", ("-evil",), "v1"), 1.0, ("seed",))]
+    out = tmp_path / "picks.csv"
+    _export(picks, out)
+    text = out.read_text(encoding="utf-8-sig")
+    assert "'=cmd" in text and "'-evil" in text
+
+
+def test_titles_cannot_inject_terminal_markup():
+    from rich.console import Console
+
+    from tastemap import cli
+    from tastemap.models import Recommendation
+
+    evil = "[link=https://evil.example]Free song[/link]"
+    original = cli.console
+    cli.console = Console(record=True, width=200, force_terminal=True)
+    try:
+        cli._print_picks([Recommendation(Track(evil, (evil,), "v1"), 1.0, (evil,))])
+        output = cli.console.export_text()
+        html = cli.console.export_html()
+    finally:
+        cli.console = original
+    assert "[link=https://evil.example]" in output  # shown literally, not turned into a hidden link
+    assert "evil.example\"" not in html and "href=\"https://evil.example" not in html
 
 
 # ------------------------------------------------------------------ YouTube Music adapter
