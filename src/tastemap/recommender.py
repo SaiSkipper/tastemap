@@ -25,14 +25,21 @@ from .similar import SimilarSource
 @dataclass(frozen=True)
 class TasteProfile:
     track_count: int
-    artist_count: int
+    artist_count: int  # everyone who sings, featured guests included
+    lead_artist_count: int  # different first-named artists
     top_artists: list[tuple[str, int]]  # (artist, songs in the playlist), most first
     average_duration: int | None  # seconds
 
     @property
     def variety(self) -> float:
-        """0 = one artist only, 1 = every song by a different artist."""
-        return self.artist_count / self.track_count if self.track_count else 0.0
+        """0 = every song by one artist, 1 = every song by a different artist.
+
+        Counts each song's lead artist only: a playlist full of "feat." songs has more
+        artists than songs, which would otherwise read as more than 100%.
+        """
+        if self.track_count < 2:
+            return 0.0
+        return (self.lead_artist_count - 1) / (self.track_count - 1)
 
 
 def build_profile(tracks: list[Track], top: int = 10) -> TasteProfile:
@@ -43,10 +50,12 @@ def build_profile(tracks: list[Track], top: int = 10) -> TasteProfile:
             key = normalize(artist)
             counts[key] += 1
             names.setdefault(key, artist)
+    leads = {normalize(t.artists[0]) if t.artists else "" for t in tracks}  # "" = artist unknown
     durations = [t.duration for t in tracks if t.duration]
     return TasteProfile(
         track_count=len(tracks),
         artist_count=len(counts),
+        lead_artist_count=len(leads),
         top_artists=[(names[k], n) for k, n in counts.most_common(top)],
         average_duration=round(sum(durations) / len(durations)) if durations else None,
     )

@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Protocol
 
 from .models import Track
+from .titles import clean_song
 
 
 class SimilarSource(Protocol):
@@ -39,10 +40,12 @@ class YouTubeMusicSimilar:
         for item in radio.get("tracks", []):
             if not item.get("videoId") or item["videoId"] == video_id:
                 continue
+            artists = tuple(a["name"] for a in item.get("artists") or [] if a.get("name"))
             result.append(
                 Track(
-                    title=item.get("title", ""),
-                    artists=tuple(a["name"] for a in item.get("artists") or [] if a.get("name")),
+                    # Music videos in the radio keep their YouTube title ("Artist - Song | ...").
+                    title=clean_song(item.get("title") or "", artists),
+                    artists=artists,
                     video_id=item["videoId"],
                     duration=_seconds(item.get("length")),
                 )

@@ -6,7 +6,7 @@ from tastemap.models import Track, normalize
 from tastemap.recommender import build_profile, pick_seeds, play_all_url, recommend
 from tastemap.similar import YouTubeMusicSimilar, _seconds
 from tastemap.sources import PlaylistError, read_playlist
-from tastemap.titles import clean_channel, parse_title
+from tastemap.titles import clean_channel, clean_song, parse_title
 
 
 # ------------------------------------------------------------------ titles
@@ -28,10 +28,90 @@ def test_parse_title(title, channel, artists, song):
     assert parse_title(title, channel) == (artists, song)
 
 
+# Arabic music videos usually repeat the title in Arabic, add the year, or put
+# "Official Video" between pipes. Shapes taken from a real "Arabic Hits" playlist.
+@pytest.mark.parametrize(
+    "title, channel, artists, song",
+    [
+        ("Al Shami - Taa [Official Music Video] (2026) / الشامي - تعا", "Al Shami - الشامي", ("Al Shami",), "Taa"),
+        ("Amjad Jomaa - Hawa (Official Music Video) | أمجد جمعة - هوى", "Amjad Jomaa", ("Amjad Jomaa",), "Hawa"),
+        ("Cairokee - Tata Tata كايروكي - تاتا تاتا", "CairokeeOfficial", ("Cairokee",), "Tata Tata"),
+        ("Rahma Mohsen - Malosh Tani | Official Music Video - 2026 | رحمه محسن - مالوش تاني", "Rahma Mohsen",
+         ("Rahma Mohsen",), "Malosh Tani"),
+        ("Fadel Chaker - Ahla Rasma  | 2025 | فضل شاكر - أحلى رسمه", "Fadel Chaker", ("Fadel Chaker",), "Ahla Rasma"),
+        ("Amr Diab & Orange - Lola El Banat (Official Music Video) - عمرو دياب  واورنچ - لولا البنات", "Amr Diab",
+         ("Amr Diab", "Orange"), "Lola El Banat"),
+        ("Saint Levant - DO YOU LOVE ME ? / سنيورة  (Feat. Fares Sokar)", "Saint Levant",
+         ("Saint Levant", "Fares Sokar"), "DO YOU LOVE ME ?"),
+        ("MaMan – Ya Zain (يا زين) | Official Lyrics Visualizer", "MaMan - مامان", ("MaMan",), "Ya Zain"),
+        ("Nabeel Aladeeb – Akhr Wa3d (Exclusive) |نبيل الاديب - اخر وعد (حصريا) |2024", "HGuitaraStudio",
+         ("Nabeel Aladeeb",), "Akhr Wa3d"),
+        ("Hussain Al Jassmi - Fostanek Al Abyad |2025|حسين الجسمي - فستانك الأبيض", "Roznama Records",
+         ("Hussain Al Jassmi",), "Fostanek Al Abyad"),
+        ("محمد رمضان - حبيبي انا من غيرك / Mohamed Ramadan - Habibi Ana Men Gherak", "Mohamed Ramadan",
+         ("محمد رمضان",), "حبيبي انا من غيرك"),
+        ("رعد الناصري - قلبك يلين حصريا 2025 - Raad Al-Nasiri Qalbak Yelen Exclusive 2025", "Nasrat Al Badr",
+         ("رعد الناصري",), "قلبك يلين"),
+        ("محمد عبد الجبار و مصطفى الربيعي - قلب على الورقه نرسم ( حصريا ) | 2025", "White Sea",
+         ("محمد عبد الجبار", "مصطفى الربيعي"), "قلب على الورقه نرسم"),
+        ("أحمد سعد - بخاف (من مسلسل سيد الناس)", "Ahmed Saad", ("أحمد سعد",), "بخاف"),
+        ("Nabeel Aladeeb  (Official Music Video) |نبيل الاديب - تاريخ احبك #صوت المطر (فيديو كليب) |2024",
+         "HGuitaraStudio", ("نبيل الاديب",), "تاريخ احبك"),
+        ("Djalil Palermo - Denia ft @ZumaWoed معروفة ظالمة نتيا (Official Music video)", "DJALIL PALERMO",
+         ("Djalil Palermo", "ZumaWoed"), "Denia"),
+        ("THE DO ft ‪@Iamjustadam @Senior3moor - هاته  | ذا دو  [Official Audio]", "THE DO",
+         ("THE DO", "Iamjustadam", "Senior3moor"), "هاته"),
+        ("Nancy Ajram - Ya Albo​ (Official Music Video) / نانسي عجرم - يا قلبو‎‎", "Nancy Ajram",
+         ("Nancy Ajram",), "Ya Albo"),
+        ("TUL8TE - El Hob Gany I تووليت - الحب جاني", "TUL8TE", ("TUL8TE",), "El Hob Gany"),
+        ("Habibi Da - Amr Gaber | عمرو جابر - حبيبي دا (كله قالي اشمعنا هو)", "Amr Gaber  - عمرو جابر",
+         ("Amr Gaber",), "Habibi Da"),
+        ("حبك شغلنتي (من فيلم ولا كان عالبال)", "Fares Sokar - فارس سكر", ("Fares Sokar",), "حبك شغلنتي"),
+        # K-pop labels post as "ARTIST (native name) 'Song' Official MV".
+        ("KATSEYE (캣츠아이) 'Hootie Frutti' Official MV", "HYBE LABELS", ("KATSEYE",), "Hootie Frutti"),
+        ("BTS (방탄소년단) ‘SWIM’ Official MV", "HYBE LABELS", ("BTS",), "SWIM"),
+        ('KATSEYE (캣츠아이) "Animal" Official MV', "HYBE LABELS", ("KATSEYE",), "Animal"),
+        ("“Gabriela” Performance Video | KATSEYE", "KATSEYE", ("KATSEYE",), "Gabriela"),
+        ('"PINKY UP" MV (Choreography Ver.) | KATSEYE', "KATSEYE", ("KATSEYE",), "PINKY UP"),
+        ("Katchafire with Mike Love 'Sensimillia' (OFFICIAL LYRIC VIDEO)", "Katchafire",
+         ("Katchafire", "Mike Love"), "Sensimillia"),
+        ("'Til I Die", "The Beach Boys", ("The Beach Boys",), "'Til I Die"),
+        ("More Than A  Memory (Official Music Video)", "Meriwether Florence", ("Meriwether Florence",),
+         "More Than A Memory"),
+        # Titles that must stay as they are.
+        ('He Said "Hello"', "Some Band", ("Some Band",), 'He Said "Hello"'),
+        ('"Hello"', "Adele", ("Adele",), "Hello"),
+        ("Anne-Marie - 2002 (Official Video)", "Anne-Marie", ("Anne-Marie",), "2002"),
+        ("Zerrin Özer - Basit Numaralar (Simple Tricks)", "Grand Müzik", ("Zerrin Özer",),
+         "Basit Numaralar (Simple Tricks)"),
+        ("AC/DC - Back In Black (Official Video)", "AC/DC", ("AC/DC",), "Back In Black"),
+    ],
+)
+def test_parse_bilingual_titles(title, channel, artists, song):
+    assert parse_title(title, channel) == (artists, song)
+
+
+@pytest.mark.parametrize(
+    "title, artists, song",
+    [
+        ("Mohammed Saeed - 2alo 3aleky | محمد سعيد - قالوا عليكي ( Official Audio )", ("Mohammed Saeed",),
+         "2alo 3aleky"),
+        ("Ymken Kher", ("Ramy Sabry",), "Ymken Kher"),
+        ("Hello - Live at the NRJ Awards", ("Adele",), "Hello - Live at the NRJ Awards"),  # no artist before the dash
+        ("Get Lucky (feat. Pharrell Williams)", ("Daft Punk", "Pharrell Williams"), "Get Lucky"),
+    ],
+)
+def test_clean_song_titles_from_youtube_music(title, artists, song):
+    assert clean_song(title, artists) == song
+
+
 def test_clean_channel():
     assert clean_channel("Adele - Topic") == "Adele"
     assert clean_channel("DuaLipaVEVO") == "DuaLipa"
     assert clean_channel("Drake Official") == "Drake"
+    assert clean_channel("Al Shami - الشامي") == "Al Shami"
+    assert clean_channel("Adam | آدم") == "Adam"
+    assert clean_channel("Mohamed Ramadan I محمد رمضان") == "Mohamed Ramadan"
     assert clean_channel(None) is None
 
 
@@ -77,6 +157,29 @@ def test_spotify_playlist_is_parsed_from_embed():
     assert pl.tracks[1].artists == ("A", "B")
 
 
+def test_missing_spotify_playlist_says_so():
+    # What Spotify really sends for a wrong or private link: a normal page that says 404 inside.
+    payload = {"props": {"pageProps": {"status": 404, "title": "Spotify"}}}
+    html = f'<script id="__NEXT_DATA__" type="application/json">{json.dumps(payload)}</script>'
+    with pytest.raises(PlaylistError, match="Couldn't find that Spotify playlist"):
+        read_playlist("https://open.spotify.com/playlist/0000000000000000000000", fetch_html=lambda u: html)
+
+
+@pytest.mark.parametrize("raw, shown", [
+    ("ERROR: [youtube:tab] PLxx: YouTube said: The playlist does not exist.",
+     "Couldn't open the YouTube playlist: The playlist does not exist."),
+    ("ERROR: [youtube:tab] PLxx: Unable to download API page: <urlopen error [Errno 11001] getaddrinfo failed>",
+     "Couldn't reach YouTube. Check your internet connection."),
+])
+def test_youtube_errors_are_put_plainly(raw, shown):
+    def fail(_url):
+        raise RuntimeError(raw)
+
+    with pytest.raises(PlaylistError) as error:
+        read_playlist("https://www.youtube.com/playlist?list=PLxx", fetch_youtube=fail)
+    assert str(error.value) == shown
+
+
 @pytest.mark.parametrize(
     "url",
     [
@@ -120,7 +223,21 @@ def test_profile():
     profile = build_profile(PLAYLIST)
     assert profile.top_artists[0] == ("Alpha", 3)
     assert profile.track_count == 5 and profile.artist_count == 3
-    assert profile.variety == pytest.approx(0.6)
+    assert profile.variety == pytest.approx(0.5)  # 3 lead artists over 5 songs: halfway
+
+
+@pytest.mark.parametrize("tracks, variety", [
+    ([t("A1", "Alpha"), t("A2", "Alpha"), t("A3", "Alpha")], 0.0),  # one artist only
+    ([t("A1", "Alpha"), t("B1", "Beta"), t("C1", "Gamma")], 1.0),  # every song a different artist
+    ([Track("a", ("X", "Feat 1")), Track("b", ("Y", "Feat 2")), Track("c", ("Z", "Feat 3", "Feat 4"))], 1.0),
+    ([Track("a", ("X", "Feat 1")), Track("b", ("X", "Feat 2"))], 0.0),  # featured guests don't make it varied
+    ([t("A1", "Alpha")], 0.0),
+    ([], 0.0),
+    ([Track("a", ()), Track("b", ())], 0.0),  # artist unknown (never below 0%)
+    ([Track("a", ()), t("A1", "Alpha")], 1.0),
+])
+def test_variety_stays_between_0_and_100_percent(tracks, variety):
+    assert build_profile(tracks).variety == pytest.approx(variety)
 
 
 def test_seeds_cover_every_artist_first():
@@ -214,3 +331,26 @@ def test_youtube_music_adapter_looks_up_spotify_songs():
     result = source.similar_to(Track("Hello", ("Adele",)), 10)
     assert result == [Track("Rolling", ("Adele",), "r1", 228)]
     assert source.similar_to(Track("Unknown", ("Nobody",)), 10) == []
+
+
+def test_youtube_music_titles_are_cleaned():
+    class Messy:
+        def get_watch_playlist(self, videoId, limit):
+            return {"tracks": [{"videoId": "m1", "title": "Mohammed Saeed - 2alo 3aleky | محمد سعيد - قالوا عليكي "
+                                "( Official Audio )", "artists": [{"name": "Mohammed Saeed"}]}]}
+
+    result = YouTubeMusicSimilar(client=Messy()).similar_to(Track("Hawa", ("Amjad Jomaa",), "h1"), 10)
+    assert result == [Track("2alo 3aleky", ("Mohammed Saeed",), "m1")]
+
+
+@pytest.mark.parametrize("title", [
+    " " * 5000 + "x", "ft. " * 2000, "(official " * 1000, "a " * 5000, '"' + "a " * 5000, "| " * 5000,
+])
+def test_crafted_titles_cannot_stall_the_parser(title):
+    import time
+
+    start = time.perf_counter()
+    parse_title(title, "channel " * 500)
+    clean_song(title, ("a",))
+    clean_channel(title)
+    assert time.perf_counter() - start < 0.5

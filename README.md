@@ -63,7 +63,9 @@ flowchart LR
 
 YouTube titles are messy (`Becky G - POR EL CONTRARIO (Performance Video) ft. Ángela Aguilar`), so
 [`titles.py`](src/tastemap/titles.py) parses them into artists and song — including "Song - Artist"
-order, `VEVO` / `- Topic` channels and Arabic titles.
+order, `VEVO` / `- Topic` channels, titles that say everything twice in two languages
+(`Amjad Jomaa - Hawa (Official Music Video) | أمجد جمعة - هوى` → Amjad Jomaa, "Hawa") and K-pop's
+`KATSEYE (캣츠아이) 'Hootie Frutti' Official MV`. It was checked against 400 real titles from four playlists.
 
 ```
 src/tastemap/
@@ -77,7 +79,7 @@ src/tastemap/
 
 ## Tests
 
-Every network call is passed in, so the 22 tests run offline in well under a second.
+Every network call is passed in, so the whole test suite runs offline in well under a second.
 
 ```bash
 pytest

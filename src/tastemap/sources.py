@@ -55,7 +55,7 @@ def _read_youtube(url: str, fetch: FetchYouTube) -> Playlist:
     try:
         info = fetch(url)
     except Exception as exc:  # yt-dlp raises many kinds of errors
-        raise PlaylistError(f"Couldn't open the YouTube playlist: {exc}") from exc
+        raise PlaylistError(_youtube_problem(str(exc))) from exc
     tracks = []
     for entry in info.get("entries") or []:
         if not entry or not entry.get("title") or entry.get("title") in ("[Private video]", "[Deleted video]"):
@@ -67,10 +67,30 @@ def _read_youtube(url: str, fetch: FetchYouTube) -> Playlist:
     return Playlist(name=info.get("title") or "YouTube playlist", source="YouTube", tracks=tracks)
 
 
+def _youtube_problem(message: str) -> str:
+    """'ERROR: [youtube:tab] PLxx: YouTube said: The playlist does not exist.' -> something to show."""
+    if re.search(r"urlopen error|getaddrinfo|timed out|Network is unreachable|name resolution", message, re.I):
+        return "Couldn't reach YouTube. Check your internet connection."
+    message = re.sub(r"^ERROR:\s*", "", message.strip())
+    message = re.sub(r"^\[[^\]]+\]\s*[^\s:]+:\s*", "", message)  # "[youtube:tab] PLxx: "
+    message = re.sub(r"^YouTube said:\s*", "", message)
+    return f"Couldn't open the YouTube playlist: {message}"
+
+
+class _Silent:
+    """yt-dlp prints errors itself even when quiet; TasteMap shows its own message instead."""
+
+    def debug(self, msg: str) -> None: ...
+    def info(self, msg: str) -> None: ...
+    def warning(self, msg: str) -> None: ...
+    def error(self, msg: str) -> None: ...
+
+
 def _yt_dlp_flat(url: str) -> dict[str, Any]:
     import yt_dlp
 
-    options = {"quiet": True, "no_warnings": True, "extract_flat": "in_playlist", "skip_download": True}
+    options = {"quiet": True, "no_warnings": True, "extract_flat": "in_playlist", "skip_download": True,
+               "logger": _Silent()}
     with yt_dlp.YoutubeDL(options) as ydl:
         return ydl.sanitize_info(ydl.extract_info(url, download=False))
 
@@ -93,9 +113,14 @@ def _read_spotify(url: str, fetch: FetchHtml) -> Playlist:
     if not data:
         raise PlaylistError("Spotify didn't return the playlist. Is it public?")
     try:
-        entity = json.loads(data.group(1))["props"]["pageProps"]["state"]["data"]["entity"]
-    except (KeyError, TypeError, ValueError) as exc:
+        props = json.loads(data.group(1))["props"]["pageProps"]
+        missing = bool(props.get("status")) and not props.get("state")  # a wrong or private link
+        entity = None if missing else props["state"]["data"]["entity"]
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
         raise PlaylistError("Spotify changed its page format; please open an issue.") from exc
+    if missing:
+        hint = "Check the link, and make sure the playlist is public." if kind == "playlist" else "Check the link."
+        raise PlaylistError(f"Couldn't find that Spotify {kind}. {hint}")
     tracks = [
         Track(
             title=item.get("title", "").strip(),
